@@ -23,6 +23,22 @@ python scripts/train.py --config configs/smoke.yaml
 python scripts/train.py --config configs/smoke_raw_q_full_k.yaml
 ```
 
+## Prepare Data
+
+The 1B configs expect `data/train.bin` and `data/val.bin`. These files are local artifacts and are not committed.
+
+For a raw text corpus:
+
+```bash
+python scripts/prepare_data.py --input path/to/corpus.txt --format text --output-dir data
+```
+
+For whitespace-separated token ids:
+
+```bash
+python scripts/prepare_data.py --input path/to/token_ids.txt --format token_ids --output-dir data
+```
+
 ## 8-GPU Training
 
 ```bash

@@ -58,7 +58,11 @@ def load_tokens(path: str | None) -> np.ndarray | None:
         return None
     file_path = Path(path)
     if not file_path.exists():
-        raise FileNotFoundError(f"token file not found: {file_path}")
+        raise FileNotFoundError(
+            f"token file not found: {file_path}. Prepare data with "
+            "`python scripts/prepare_data.py --input path/to/corpus.txt --format text --output-dir data`, "
+            "or use a synthetic smoke config."
+        )
     return np.memmap(file_path, dtype=np.uint16, mode="r")
 
 
