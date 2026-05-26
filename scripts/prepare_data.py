@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 import tiktoken
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 from datasets import get_dataset_split_names, load_dataset
 from tqdm import tqdm
 
@@ -54,18 +59,23 @@ def validate_uint16(tokens: list[int] | np.ndarray) -> None:
 
 def write_tokens(path: Path, token_iter: Iterable[list[int]], max_tokens: int | None = None) -> int:
     count = 0
-    with path.open("wb") as f:
-        for tokens in tqdm(token_iter, desc=f"writing {path.name}"):
-            if max_tokens is not None:
-                remaining = max_tokens - count
-                if remaining <= 0:
-                    break
-                tokens = tokens[:remaining]
-            if not tokens:
-                continue
-            validate_uint16(tokens)
-            np.asarray(tokens, dtype=np.uint16).tofile(f)
-            count += len(tokens)
+    try:
+        with path.open("wb") as f:
+            for tokens in tqdm(token_iter, desc=f"writing {path.name}"):
+                if max_tokens is not None:
+                    remaining = max_tokens - count
+                    if remaining <= 0:
+                        break
+                    tokens = tokens[:remaining]
+                if not tokens:
+                    continue
+                validate_uint16(tokens)
+                np.asarray(tokens, dtype=np.uint16).tofile(f)
+                count += len(tokens)
+    finally:
+        close = getattr(token_iter, "close", None)
+        if close is not None:
+            close()
     return count
 
 
@@ -76,16 +86,14 @@ def hf_split_names(dataset_name: str, dataset_config: str | None) -> list[str]:
         return []
 
 
-def choose_hf_splits(args: argparse.Namespace) -> tuple[str, str]:
+def choose_hf_splits(args: argparse.Namespace) -> tuple[str, str | None]:
     if args.val_split:
         return args.train_split, args.val_split
     split_names = hf_split_names(args.dataset, args.dataset_config)
     for candidate in ("validation", "val", "test"):
         if candidate in split_names:
             return args.train_split, candidate
-    val_percent = max(1, round(args.val_fraction * 100))
-    train_percent = min(99, val_percent)
-    return f"{args.train_split}[{train_percent}%:]", f"{args.train_split}[:{val_percent}%]"
+    return args.train_split, None
 
 
 def iter_hf_tokens(
@@ -111,24 +119,82 @@ def iter_hf_tokens(
         yield enc.encode_ordinary(text) + eos
 
 
+def write_hf_train_val_from_one_split(
+    train_path: Path,
+    val_path: Path,
+    token_iter: Iterable[list[int]],
+    val_fraction: float,
+    max_train_tokens: int | None,
+    max_val_tokens: int | None,
+) -> tuple[int, int]:
+    if not 0.0 < val_fraction < 1.0:
+        raise ValueError("val_fraction must be between 0 and 1 when deriving validation from train")
+    val_every = max(2, round(1.0 / val_fraction))
+    train_count = 0
+    val_count = 0
+    try:
+        with train_path.open("wb") as train_f, val_path.open("wb") as val_f:
+            for index, tokens in enumerate(tqdm(token_iter, desc="writing train.bin/val.bin")):
+                if not tokens:
+                    continue
+                write_val = index % val_every == 0
+                if write_val and max_val_tokens is not None:
+                    write_val = val_count < max_val_tokens
+                if not write_val and max_train_tokens is not None:
+                    write_val = train_count >= max_train_tokens and (max_val_tokens is None or val_count < max_val_tokens)
+                if write_val:
+                    if max_val_tokens is not None:
+                        tokens = tokens[: max_val_tokens - val_count]
+                    target = val_f
+                    val_count += len(tokens)
+                else:
+                    if max_train_tokens is not None:
+                        tokens = tokens[: max_train_tokens - train_count]
+                    target = train_f
+                    train_count += len(tokens)
+                if not tokens:
+                    continue
+                validate_uint16(tokens)
+                np.asarray(tokens, dtype=np.uint16).tofile(target)
+                train_done = max_train_tokens is not None and train_count >= max_train_tokens
+                val_done = max_val_tokens is not None and val_count >= max_val_tokens
+                if train_done and val_done:
+                    break
+    finally:
+        close = getattr(token_iter, "close", None)
+        if close is not None:
+            close()
+    return train_count, val_count
+
+
 def prepare_hf_dataset(args: argparse.Namespace, output_dir: Path) -> None:
     train_split, val_split = choose_hf_splits(args)
     print(f"dataset: {args.dataset}")
     if args.dataset_config:
         print(f"dataset_config: {args.dataset_config}")
     print(f"train_split: {train_split}")
-    print(f"val_split: {val_split}")
+    print(f"val_split: {val_split or f'derived from {train_split}'}")
     add_eos = not args.no_eos
-    train_count = write_tokens(
-        output_dir / "train.bin",
-        iter_hf_tokens(args.dataset, args.dataset_config, train_split, args.text_column, args.tokenizer, add_eos),
-        args.max_train_tokens,
-    )
-    val_count = write_tokens(
-        output_dir / "val.bin",
-        iter_hf_tokens(args.dataset, args.dataset_config, val_split, args.text_column, args.tokenizer, add_eos),
-        args.max_val_tokens,
-    )
+    if val_split is None:
+        train_count, val_count = write_hf_train_val_from_one_split(
+            output_dir / "train.bin",
+            output_dir / "val.bin",
+            iter_hf_tokens(args.dataset, args.dataset_config, train_split, args.text_column, args.tokenizer, add_eos),
+            args.val_fraction,
+            args.max_train_tokens,
+            args.max_val_tokens,
+        )
+    else:
+        train_count = write_tokens(
+            output_dir / "train.bin",
+            iter_hf_tokens(args.dataset, args.dataset_config, train_split, args.text_column, args.tokenizer, add_eos),
+            args.max_train_tokens,
+        )
+        val_count = write_tokens(
+            output_dir / "val.bin",
+            iter_hf_tokens(args.dataset, args.dataset_config, val_split, args.text_column, args.tokenizer, add_eos),
+            args.max_val_tokens,
+        )
     print(f"wrote {train_count:,} train tokens and {val_count:,} val tokens")
 
 
@@ -164,3 +230,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)

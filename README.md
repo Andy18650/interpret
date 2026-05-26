@@ -39,6 +39,8 @@ For a larger dataset with token caps while testing:
 python scripts/prepare_data.py --dataset HuggingFaceFW/fineweb-edu --dataset-config sample-10BT --max-train-tokens 100000000 --max-val-tokens 1000000 --output-dir data
 ```
 
+Datasets with only a `train` split derive validation locally from that streamed split using `--val-fraction`.
+
 For a raw text corpus:
 
 ```bash
