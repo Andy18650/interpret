@@ -27,6 +27,18 @@ python scripts/train.py --config configs/smoke_raw_q_full_k.yaml
 
 The 1B configs expect `data/train.bin` and `data/val.bin`. These files are local artifacts and are not committed.
 
+For a Hugging Face dataset:
+
+```bash
+python scripts/prepare_data.py --dataset Salesforce/wikitext --dataset-config wikitext-103-raw-v1 --output-dir data
+```
+
+For a larger dataset with token caps while testing:
+
+```bash
+python scripts/prepare_data.py --dataset HuggingFaceFW/fineweb-edu --dataset-config sample-10BT --max-train-tokens 100000000 --max-val-tokens 1000000 --output-dir data
+```
+
 For a raw text corpus:
 
 ```bash

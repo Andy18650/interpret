@@ -7,6 +7,12 @@ Training configs expect local token files here:
 
 These files are intentionally ignored by git because real datasets are large.
 
+Prepare a Hugging Face dataset with:
+
+```bash
+python scripts/prepare_data.py --dataset Salesforce/wikitext --dataset-config wikitext-103-raw-v1 --output-dir data
+```
+
 Prepare raw text with:
 
 ```bash
