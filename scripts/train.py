@@ -61,6 +61,8 @@ def maybe_init_wandb(config, enabled: bool):
     if not enabled or config.run.wandb_mode == "disabled" or os.environ.get("WANDB_DISABLED") == "true":
         return None
     import wandb
+    import swanlab
+    swanlab.sync_wandb()
 
     return wandb.init(
         project=config.run.wandb_project,
