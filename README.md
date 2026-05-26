@@ -20,6 +20,7 @@ pip install -e '.[dev]'
 
 ```bash
 python scripts/train.py --config configs/smoke.yaml
+python scripts/train.py --config configs/smoke_raw_q_full_k.yaml
 ```
 
 ## 8-GPU Training
